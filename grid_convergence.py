@@ -27,6 +27,42 @@ def read_grids(path):
     return grids
 
 
+def log_ratio(numerator, denominator):
+    relative = (numerator - denominator) / denominator
+    if -0.5 <= relative <= 1:
+        return math.log1p(relative)
+    return math.log(numerator) - math.log(denominator)
+
+
+def log_exprel(x):
+    """Evaluate log(expm1(x) / x), including its limit at zero."""
+    if abs(x) < 1e-4:
+        return x / 2 + x * x / 24
+    if x > 50:
+        return x - math.log(x)
+    return math.log(math.expm1(x) / x)
+
+
+def unequal_grid_order(fine_step, coarse_step, log_growth):
+    # Under f(h) = f_exact + C*h**p, the increment ratio tends to
+    # coarse_step/fine_step as p approaches zero from above.
+    target = log_growth - log_ratio(coarse_step, fine_step)
+    if target <= 0:
+        return None
+
+    # The normalized log increment ratio is increasing in p. Its
+    # coarse-grid term alone is at least p*coarse_step/2.
+    lower, upper = 0.0, 2 * target / coarse_step
+    for _ in range(64):
+        middle = (lower + upper) / 2
+        predicted = log_exprel(middle * coarse_step) - log_exprel(-middle * fine_step)
+        if predicted < target:
+            lower = middle
+        else:
+            upper = middle
+    return (lower + upper) / 2
+
+
 def analyze(grids):
     """Return Richardson and GCI estimates for nearly uniform refinement ratios."""
     if len(grids) != 3:
@@ -61,22 +97,29 @@ def analyze(grids):
         result["status"] = "repeated-values"
     elif (delta_f > 0) != (delta_c > 0):
         result["status"] = "oscillatory"
-    elif abs(delta_c) <= abs(delta_f):
+    elif r_f == r_c and abs(delta_c) <= abs(delta_f):
         result["status"] = "differences-not-shrinking"
 
     if result["status"] != "converging":
         return result
 
-    # Using the difference of magnitudes avoids subtracting 1 from a rounded ratio.
-    gap = abs(delta_c) - abs(delta_f)
-    step = gap / abs(delta_f)
-    log_growth = (
-        math.log1p(step)
-        if math.isfinite(step)
-        else math.log(abs(delta_c)) - math.log(abs(delta_f))
-    )
-    order = log_growth / math.log(r_f)
-    correction = (abs(delta_f) / gap) * delta_f if math.isfinite(step) else delta_f / step
+    log_growth = log_ratio(abs(delta_c), abs(delta_f))
+    fine_step = math.log(r_f)
+    if r_f == r_c:
+        order = log_growth / fine_step
+        # For equal ratios, r**p - 1 is the difference of the two
+        # magnitudes divided by the fine-grid difference.
+        correction = (abs(delta_f) / (abs(delta_c) - abs(delta_f))) * delta_f
+    else:
+        order = unequal_grid_order(fine_step, math.log(r_c), log_growth)
+        if order is None:
+            result["status"] = "no-positive-order"
+            return result
+        exponent = order * fine_step
+        if exponent > 700:
+            correction = math.copysign(math.exp(math.log(abs(delta_f)) - exponent), delta_f)
+        else:
+            correction = delta_f / math.expm1(exponent)
     extrapolated = q_f - correction
     gci = SAFETY_FACTOR * abs(correction)
     gci_percent = (gci / abs(q_f)) * 100 if q_f != 0 else None

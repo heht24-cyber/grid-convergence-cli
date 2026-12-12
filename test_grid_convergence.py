@@ -27,6 +27,23 @@ class GridConvergenceTests(unittest.TestCase):
         self.assertAlmostEqual(zero["fine_gci_absolute"], 1.25 / 3)
         self.assertIsNone(zero["fine_gci_percent"])
 
+    def test_nearly_equal_ratios_with_unequal_steps(self):
+        for spacings in [(1, 1.001, 1.0025015), (1, 1.0015, 1.0025015), (1, 2, 4.002)]:
+            with self.subTest(spacings=spacings):
+                result = analyze([(h, 1 + h * h) for h in spacings])
+                self.assertAlmostEqual(result["observed_order"], 2, places=8)
+                self.assertAlmostEqual(result["extrapolated_value"], 1, places=8)
+                self.assertAlmostEqual(result["fine_gci_absolute"], 1.25, places=8)
+
+    def test_monotone_data_without_a_positive_order(self):
+        result = analyze([(1, 0), (1.001, 1), (1.0025015, 2.25)])
+        self.assertEqual(result["status"], "no-positive-order")
+        self.assertIsNone(result["extrapolated_value"])
+
+    def test_gci_survives_overflow_of_the_ratio_of_differences(self):
+        result = analyze([(1, 0), (2, 0.5), (4, 1.5e308)])
+        self.assertTrue(math.isclose(result["fine_gci_absolute"], 2.083333333333333e-309))
+
     def test_diagnostics_omit_estimates(self):
         for values, expected in [
             ((0, 2, 1), "oscillatory"),
