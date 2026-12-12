@@ -5,6 +5,7 @@ import csv
 import json
 import math
 import sys
+from decimal import Decimal, localcontext
 from pathlib import Path
 
 SAFETY_FACTOR = 1.25
@@ -28,6 +29,8 @@ def read_grids(path):
 
 
 def log_ratio(numerator, denominator):
+    if isinstance(numerator, Decimal):
+        return (numerator / denominator).ln()
     relative = (numerator - denominator) / denominator
     if -0.5 <= relative <= 1:
         return math.log1p(relative)
@@ -44,11 +47,11 @@ def log_exprel(x):
 
 
 def unequal_grid_order(fine_step, coarse_step, log_growth):
-    # Under f(h) = f_exact + C*h**p, the increment ratio tends to
-    # coarse_step/fine_step as p approaches zero from above.
-    target = log_growth - log_ratio(coarse_step, fine_step)
+    # The increment ratio tends to coarse_step/fine_step as p approaches zero.
+    target = float(log_growth - log_ratio(coarse_step, fine_step))
     if target <= 0:
         return None
+    fine_step, coarse_step = float(fine_step), float(coarse_step)
 
     # The normalized log increment ratio is increasing in p. Its
     # coarse-grid term alone is at least p*coarse_step/2.
@@ -97,25 +100,33 @@ def analyze(grids):
         result["status"] = "repeated-values"
     elif (delta_f > 0) != (delta_c > 0):
         result["status"] = "oscillatory"
-    elif r_f == r_c and abs(delta_c) <= abs(delta_f):
-        result["status"] = "differences-not-shrinking"
 
     if result["status"] != "converging":
         return result
 
-    log_growth = log_ratio(abs(delta_c), abs(delta_f))
-    fine_step = math.log(r_f)
-    if r_f == r_c:
-        order = log_growth / fine_step
+    # For nearly identical spacings, float division can make distinct ratios
+    # equal. Keep guard digits through the cancellation in unequal_grid_order.
+    with localcontext() as ctx:
+        ctx.prec = 60
+        fine_step = log_ratio(Decimal(h_m), Decimal(h_f))
+        coarse_step = log_ratio(Decimal(h_c), Decimal(h_m))
+        growth = log_ratio(Decimal(abs(delta_c)), Decimal(abs(delta_f)))
+        if fine_step == coarse_step:
+            if growth <= 0:
+                result["status"] = "differences-not-shrinking"
+                return result
+            order = float(growth / fine_step)
+        else:
+            order = unequal_grid_order(fine_step, coarse_step, growth)
+            if order is None:
+                result["status"] = "no-positive-order"
+                return result
+    if fine_step == coarse_step:
         # For equal ratios, r**p - 1 is the difference of the two
         # magnitudes divided by the fine-grid difference.
         correction = (abs(delta_f) / (abs(delta_c) - abs(delta_f))) * delta_f
     else:
-        order = unequal_grid_order(fine_step, math.log(r_c), log_growth)
-        if order is None:
-            result["status"] = "no-positive-order"
-            return result
-        exponent = order * fine_step
+        exponent = order * float(fine_step)
         if exponent > 700:
             correction = math.copysign(math.exp(math.log(abs(delta_f)) - exponent), delta_f)
         else:

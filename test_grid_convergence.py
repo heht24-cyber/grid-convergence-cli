@@ -35,6 +35,24 @@ class GridConvergenceTests(unittest.TestCase):
                 self.assertAlmostEqual(result["extrapolated_value"], 1, places=8)
                 self.assertAlmostEqual(result["fine_gci_absolute"], 1.25, places=8)
 
+    def test_close_spacings_preserve_linear_order_and_limit(self):
+        for step in (1e-6, 1e-8, 1e-9, 1e-12, math.ulp(1.0)):
+            with self.subTest(step=step):
+                spacings = (1.0, 1.0 + step, 1.0 + 2 * step)
+                result = analyze([(h, h) for h in spacings])
+                self.assertEqual(result["status"], "converging")
+                self.assertAlmostEqual(result["observed_order"], 1, places=12)
+                self.assertAlmostEqual(result["extrapolated_value"], 0, places=12)
+                self.assertAlmostEqual(result["fine_gci_absolute"], 1.25, places=12)
+
+    def test_close_spacings_with_quadratic_data(self):
+        # Evaluate h**2 - 1 in factored form so the input retains its curvature.
+        step = 2**-28
+        grids = [(1 + x, x * (2 + x)) for x in (0, step, 2 * step)]
+        result = analyze(grids)
+        self.assertAlmostEqual(result["observed_order"], 2, places=12)
+        self.assertAlmostEqual(result["extrapolated_value"], -1, places=12)
+
     def test_monotone_data_without_a_positive_order(self):
         result = analyze([(1, 0), (1.001, 1), (1.0025015, 2.25)])
         self.assertEqual(result["status"], "no-positive-order")
